@@ -11,107 +11,65 @@ import sys
 from dataclasses import dataclass, replace
 from inspect import Parameter as InspectParameter
 from inspect import signature
+from os.path import exists
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Callable
 
 import click
 
-from uhls.backend.hls import (
-    AnalyticalAreaReport,
-    AreaEstimateReport,
-    BIND_DUMP_KINDS,
-    CallableSGUScheduler,
-    DRV_LANGS,
-    FSM_ENCODINGS,
-    GLUE_PROTOCOLS,
-    GLUE_WRAPS,
-    MEM_POLICIES,
-    collect_flow_macros,
-    estimate_analytical_area,
-    estimate_area_from_orfs_bundle,
-    emit_floorplan_hints_tcl,
-    emit_macro_placement_tcl,
-    emit_orfs_config,
-    emit_orfs_run_script,
-    emit_pdn_tcl,
-    emit_sdc,
-    RTL_HDLS,
-    VerilatorWrappedRunner,
-    bind_dump_to_dot,
-    binding_to_dot,
-    builtin_binder_names,
-    builtin_scheduler_names,
-    create_builtin_binder,
-    create_builtin_scheduler,
-    emit_uglir_driver,
-    fsm_to_dot,
-    format_bind_dump,
-    lower_bind_to_fsm,
-    lower_fsm_to_uglir,
-    lower_uglir_to_rtl,
-    parse_memory_policy,
-    protocol_spec_help,
-    parse_bind_dump_spec,
-    validate_uglir_for_rtl,
-    wrap_uglir_design,
-)
-from uhls.backend.hls.lib import (
-    import_verilog_component_stub_from_files,
-    merged_component_library_payload,
-    validate_component_library,
-)
-from uhls.backend.hls.uglir import (
-    UGLIRParseError,
-    format_uglir,
-    parse_uglir_file,
-    render_uglir_view,
-    supported_uglir_view_values,
-)
-from uhls.backend.hls.uhir import (
-    ExecutabilityGraph,
-    GOptPassSpec,
-    UHIRParseError,
-    builtin_gopt_pass_names,
-    builtin_gopt_specs,
-    create_builtin_gopt_pass,
-    dummy_executability_graph,
-    executability_graph_from_uhir,
-    format_uhir,
-    lower_alloc_to_sched,
-    lower_seq_to_alloc,
-    lower_sched_to_bind,
-    lower_module_to_seq,
-    parse_uhir_file,
-    run_gopt_passes,
-    to_dot as to_uhir_dot,
-)
-from uhls.backend.hls.alloc import executability_graph_to_dot, format_executability_graph
+from uhls.backend.hls import (BIND_DUMP_KINDS, DRV_LANGS, FSM_ENCODINGS,
+                              GLUE_PROTOCOLS, GLUE_WRAPS, MEM_POLICIES,
+                              RTL_HDLS, AnalyticalAreaReport,
+                              AreaEstimateReport, CallableSGUScheduler,
+                              VerilatorWrappedRunner, bind_dump_to_dot,
+                              binding_to_dot, builtin_binder_names,
+                              builtin_scheduler_names, collect_flow_macros,
+                              create_builtin_binder, create_builtin_scheduler,
+                              emit_floorplan_hints_tcl,
+                              emit_macro_placement_tcl, emit_orfs_config,
+                              emit_orfs_run_script, emit_pdn_tcl, emit_sdc,
+                              emit_uglir_driver, estimate_analytical_area,
+                              estimate_area_from_orfs_bundle, format_bind_dump,
+                              fsm_to_dot, lower_bind_to_fsm,
+                              lower_fsm_to_uglir, lower_uglir_to_rtl,
+                              parse_bind_dump_spec, parse_memory_policy,
+                              protocol_spec_help, validate_uglir_for_rtl,
+                              wrap_uglir_design)
+from uhls.backend.hls.alloc import (executability_graph_to_dot,
+                                    format_executability_graph)
+from uhls.backend.hls.lib import (import_verilog_component_stub_from_files,
+                                  merged_component_library_payload,
+                                  validate_component_library)
+from uhls.backend.hls.uglir import (UGLIRParseError, format_uglir,
+                                    parse_uglir_file, render_uglir_view,
+                                    supported_uglir_view_values)
+from uhls.backend.hls.uhir import (ExecutabilityGraph, GOptPassSpec,
+                                   UHIRParseError, builtin_gopt_pass_names,
+                                   builtin_gopt_specs,
+                                   create_builtin_gopt_pass,
+                                   dummy_executability_graph,
+                                   executability_graph_from_uhir, format_uhir,
+                                   lower_alloc_to_sched, lower_module_to_seq,
+                                   lower_sched_to_bind, lower_seq_to_alloc,
+                                   parse_uhir_file, run_gopt_passes)
+from uhls.backend.hls.uhir import to_dot as to_uhir_dot
 from uhls.frontend import lower_source_to_uir
-from uhls.interpreter import CallHookResult, ExecutionState, InterpreterError, run_uhir, run_uir
-from uhls.middleend.uir import ArrayType, IRParseError, format_module, normalize_type, parse_module, verify_module
+from uhls.interpreter import (CallHookResult, ExecutionState, InterpreterError,
+                              run_uhir, run_uir)
 from uhls.middleend.passes.analyze import build_cfg, build_dfg, control_flow
-from uhls.middleend.passes.opt import (
-    CanonicalizeLoopsPass,
-    CSEPass,
-    ConstPropPass,
-    CopyPropPass,
-    DCEPass,
-    InlineCallsPass,
-    MovToAddZeroPass,
-    PruneFunctionsPass,
-    SimplifyCFGPass,
-    UnrollLoopsPass,
-)
+from uhls.middleend.passes.opt import (CanonicalizeLoopsPass, ConstPropPass,
+                                       CopyPropPass, CSEPass, DCEPass,
+                                       InlineCallsPass, MovToAddZeroPass,
+                                       PruneFunctionsPass, SimplifyCFGPass,
+                                       UnrollLoopsPass)
 from uhls.middleend.passes.util import PassContext, PassManager
-from uhls.middleend.passes.util.dot import (
-    to_basic_block_dfg_dot,
-    to_cdfg_dot,
-    to_dfg_dot,
-    to_dot,
-    to_module_cdfg_dot,
-    to_module_dfg_dot,
-)
+from uhls.middleend.passes.util.dot import (to_basic_block_dfg_dot,
+                                            to_cdfg_dot, to_dfg_dot, to_dot,
+                                            to_module_cdfg_dot,
+                                            to_module_dfg_dot)
+from uhls.middleend.uir import (ArrayType, IRParseError, format_module,
+                                normalize_type, parse_module, verify_module)
 
 
 class CLIError(RuntimeError):
@@ -1320,6 +1278,34 @@ def _emit_asic_bundle(
     orfs_run_path.chmod(0o755)
     return outdir.resolve()
 
+
+@cli.command("ilp")
+@click.argument("input_path", metavar="input", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("-exg", "--executability-graph", "executability_graph_path", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="Executability graph in JSON used for ILP optimization.",)
+@click.option("-o", "--output", type=click.Path(dir_okay=False, path_type=Path))
+def ilp_cmd(
+        input_path: Path | None,
+        executability_graph_path: Path | None,
+        output: Path | None,
+        ) -> None:
+    if executability_graph_path is None:
+        raise CLIError("'ilp' requires -exg/--executability-graph")
+    if input_path is None:
+        raise CLIError("'ilp' expects seq-stage µhIR input; use 'uhls view' to inspect executability graphs")
+    
+    design = parse_uhir_file(input_path)
+    if design.stage != "seq":
+        raise CLIError(f"'ilp' expects seq-stage µhIR input, got stage '{design.stage}'")
+    
+    area_by_unit = json.load(executability_graph_path) 
+    all_sched_binded = ilp_optimize(
+            design,
+            exg_graph = _load_executability_graph(executability_graph_path),
+            area_by_unit)
+
+    _write_or_print_text(format_uhir(all_sched_binded), output)
+
+            
 
 @cli.command("sched")
 @click.argument("input_path", metavar="input", type=click.Path(exists=True, dir_okay=False, path_type=Path))
