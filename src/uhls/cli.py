@@ -1296,11 +1296,17 @@ def ilp_cmd(
     design = parse_uhir_file(input_path)
     if design.stage != "seq":
         raise CLIError(f"'ilp' expects seq-stage µhIR input, got stage '{design.stage}'")
-    
-    area_by_unit = json.load(executability_graph_path) 
+   
+    exg_graph = _load_executability_graph(executability_graph_path)
+
+    components = _load_component_library(executability_graph_path)
+    area_by_unit = {
+    name: component_payload.get("area_um2")
+    for name, component_payload in components.items()
+}
     all_sched_binded = ilp_optimize(
             design,
-            exg_graph = _load_executability_graph(executability_graph_path),
+            exg_graph,
             area_by_unit)
 
     _write_or_print_text(format_uhir(all_sched_binded), output)
